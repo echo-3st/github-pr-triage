@@ -1,6 +1,6 @@
 {
   "name": "github-pr-triage",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "private": true,
   "description": "Userscript that adds file/line counts and stack badges to GitHub pull request views, plus its test suite.",
   "scripts": {

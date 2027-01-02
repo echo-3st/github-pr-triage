@@ -131,6 +131,53 @@ describe('waitForFilesTab', () => {
   });
 });
 
+describe('findPullListItems', () => {
+  const { findPullListItems } = loadFunctions([
+    'findPullListItems',
+    'parsePrFromHref',
+    'parsePrFromPath'
+  ]);
+
+  function arrangeFakeAnchor(href, fakeRow, inRowStats) {
+    return {
+      href,
+      textContent: href,
+      parentElement: fakeRow,
+      closest: (selector) => {
+        if (selector === '.ghprcount-row-stats') return inRowStats ? {} : null;
+        if (selector === '[role="row"]') return fakeRow;
+        return null;
+      }
+    };
+  }
+
+  beforeEach(() => {
+    globalThis.location = { origin: 'https://github.com' };
+    // findPullListItems logs its result; the extracted function resolves
+    // log from the global scope, like updateFilesTab below.
+    globalThis.log = () => {};
+  });
+
+  afterEach(() => {
+    delete globalThis.document;
+    delete globalThis.location;
+    delete globalThis.log;
+  });
+
+  it('skips the parent link inside injected row stats so the row keeps its own key', () => {
+    const fakeRow = {};
+    const statsAnchor = arrangeFakeAnchor('https://github.com/octo/repo/pull/11', fakeRow, true);
+    const rowAnchor = arrangeFakeAnchor('https://github.com/octo/repo/pull/12', fakeRow, false);
+    globalThis.document = arrangeFakeDocument([statsAnchor, rowAnchor]);
+
+    const items = findPullListItems();
+
+    expect(items).toHaveLength(1);
+    expect(items[0].pr.key).toBe('octo/repo#12');
+    expect(items[0].anchor).toBe(rowAnchor);
+  });
+});
+
 describe('refreshFilesTab', () => {
   const pr = parsePrFromPath('/octo/repo/pull/12');
   const fakeCounts = { changedFiles: 3, changedLines: 40 };
