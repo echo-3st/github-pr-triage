@@ -17,9 +17,14 @@ A userscript that adds changed file counts and changed line counts to GitHub pul
   commit list) and badges each stacked row with its position in the stack
   and the PR it lands after, for example `⛓ 3/9 · after #166`. For stacked
   PRs it also shows the PR's own changed-line count against its stack
-  parent next to the cumulative count, for example `2,337 cum · 41 own`
-- Marks the bottom PR of each stack among the rows shown
-  `▶ bottom of listed stack` and dims the rows above it in the stack
+  parent next to the cumulative count, for example `2,337 stack · 41 own`.
+  This covers fork-based stacks whose pull requests all keep
+  `base=main` — the shape GitHub's own UI shows no stack structure
+  for; stacks whose pull requests target each other's branches are
+  shown natively by GitHub
+- Dims each stacked row that is still waiting on a pull request below
+  it in the listed stack, while the bottom row of the stack — the one
+  that can land next — stays at full opacity
 - Supports GitHub single-page-app navigation, so stats keep updating as you move between views without a full reload
 - Uses your existing authenticated GitHub browser session to fetch PR file-change pages
 
@@ -57,7 +62,7 @@ On pull request list pages, each row gets additional stats showing:
 - files changed
 - total changed lines
 
-When GitHub provides a metadata section for the row, the script inserts the stats there. Otherwise, it falls back to an inline placement next to the PR title area.
+On list pages the stats render in a block under the row's own content. On row shapes that are not list items, the script falls back to the row's metadata section, then to an inline placement next to the PR title area.
 
 ## Supported pages
 

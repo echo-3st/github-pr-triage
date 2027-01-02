@@ -59,14 +59,27 @@
       margin-left: 12px;
     }
 
+    .ghprcount-row-stats-block {
+      margin-top: 4px;
+    }
+
     .ghprcount-stack-badge {
       white-space: nowrap;
     }
 
-    .ghprcount-next-badge {
-      white-space: nowrap;
+    .ghprcount-stack-waiting {
+      color: var(--fgColor-danger, #cf222e);
+      font-weight: 600;
+    }
+
+    .ghprcount-stack-next {
       color: var(--fgColor-success, #1a7f37);
       font-weight: 600;
+    }
+
+    .ghprcount-stack-badge a {
+      color: inherit;
+      text-decoration: underline;
     }
 
     .ghprcount-row-waiting {
@@ -486,28 +499,6 @@
     return result;
   }
 
-  function computeChainRoles(stacks) {
-    // stacks: the Map returned by buildStacks (chain members only).
-    // Within a chain, exactly the members with no listed parent are the
-    // bottom of the listed stack; every member above one of those is
-    // waiting on its parent. (Listed rows only: a parent filtered out of
-    // the view is invisible here, so the badge says "bottom of listed
-    // stack", not "next to land".)
-    // Returns a Map of key -> { next, waiting }. Branching is fine: a
-    // shared parent is next-to-land for both of its sub-chains, and both
-    // children are waiting on it.
-    const roles = new Map();
-
-    for (const [key, info] of stacks) {
-      if (!info) continue;
-      roles.set(key, info.parentKey
-        ? { next: false, waiting: true }
-        : { next: true, waiting: false });
-    }
-
-    return roles;
-  }
-
   function extractLineSummariesFromHtml(html) {
     // Diff summaries in GitHub's HTML come in two phrasings:
     //   "Lines changed: A additions & D deletions" — the phrasing the
@@ -654,25 +645,24 @@
         }
       }
 
-      // Chain roles: the parentless member of each chain is the bottom
-      // of the listed stack; members above it are dimmed. The role is kept
-      // on the item so later render passes keep the marker, and the
-      // stack/own data is stored on the item for later passes (verdicts,
-      // sorting) to re-render from.
-      const roles = computeChainRoles(stacks);
+      // Waiting rows are dimmed, driven by the same stackInfo as the
+      // stack badge: a member with a listed parent is waiting on it, and
+      // the parentless bottom member stays at full opacity. There is no
+      // separate bottom badge — the stack label's tooltip already carries
+      // the bottom wording for the parentless row. Row elements are
+      // GitHub's and can be reused for a different PR across SPA
+      // navigation, so both classes are toggled for every item, clearing
+      // rows that are in no chain (any more). Dimming is gated on the
+      // counts render having succeeded: dimming a row whose stats failed
+      // would signal "waiting" with no badge anywhere to explain it.
       for (const item of items) {
-        const role = roles.get(item.pr.key) || null;
-
-        item.chainRole = role;
+        const info = stacks.get(item.pr.key);
+        const waiting = !!(info && info.parentKey && item.counts);
+        const next = !!(info && !info.parentKey && item.counts);
+        item.stackInfo = info || null;
         if (item.row && item.row.classList) {
-          // Row elements are GitHub's and can be reused for a different
-          // PR across SPA navigation, so a row whose PR is in no chain
-          // (any more) must have both classes actively removed, not just
-          // left as they were. The classes are also gated on the counts
-          // render having succeeded: dimming a row whose stats failed
-          // would signal "waiting" with no badge anywhere to explain it.
-          item.row.classList.toggle('ghprcount-row-next', !!(role && role.next && item.counts));
-          item.row.classList.toggle('ghprcount-row-waiting', !!(role && role.waiting && item.counts));
+          item.row.classList.toggle('ghprcount-row-waiting', waiting);
+          item.row.classList.toggle('ghprcount-row-next', next);
         }
       }
 
@@ -682,8 +672,7 @@
       for (const item of items) {
         const stackInfo = stacks.get(item.pr.key);
         if (stackInfo && item.counts) {
-          item.stackInfo = stackInfo;
-          renderStatsIntoRow(item, item.counts, stackInfo, null, item.chainRole);
+          renderStatsIntoRow(item, item.counts, stackInfo, null);
         }
       }
 
@@ -703,8 +692,7 @@
 
           try {
             const own = await getOwnCounts(item.pr, parentEntry.headSha, info.headSha);
-            item.ownCounts = own;
-            renderStatsIntoRow(item, item.counts, stackInfo, own, item.chainRole);
+            renderStatsIntoRow(item, item.counts, stackInfo, own);
           } catch (err) {
             log('renderStackInfo: own counts failed', item.pr.key, err);
           }
@@ -916,6 +904,11 @@
     const seen = new Set();
 
     for (const a of anchors) {
+      // Anchors inside our own injected stats (the stack badge links to
+      // the parent PR) are not row anchors: claiming one would assign
+      // the parent's key to this row on re-renders.
+      if (a.closest('.ghprcount-row-stats')) continue;
+
       const pr = parsePrFromHref(a.href);
       if (!pr) continue;
 
@@ -964,6 +957,31 @@
     return null;
   }
 
+  function ensureBlockRowStatsContainer(item) {
+    // Preferred placement (Bryant, PR #1 feedback): the stats sit under
+    // the row's default content, in a div appended as the last child of
+    // the <li> that represents the PR. Only rows that are <li> elements
+    // take this path; other row shapes keep the metadata-container and
+    // inline placements below.
+    const row = item.row;
+    if (!row || row.tagName !== 'LI') return null;
+
+    let block = row.querySelector(':scope > .ghprcount-row-stats-block');
+    if (!block) {
+      block = document.createElement('div');
+      block.className = 'ghprcount-row-stats-block';
+
+      const stats = document.createElement('span');
+      stats.className = 'ghprcount-row-stats';
+      stats.setAttribute('data-ghprcount', 'true');
+      block.appendChild(stats);
+
+      row.appendChild(block);
+    }
+
+    return block.querySelector('.ghprcount-row-stats');
+  }
+
   function ensureMetadataRowStatsContainer(item) {
     const metadataContainer = findRowMetadataContainer(item.row);
     if (!metadataContainer) return null;
@@ -1003,19 +1021,22 @@
   }
 
   function ensureRowStatsContainer(item) {
+    const blockStats = ensureBlockRowStatsContainer(item);
+    if (blockStats) return blockStats;
+
     const metadataStats = ensureMetadataRowStatsContainer(item);
     if (metadataStats) return metadataStats;
 
     return ensureInlineRowStatsContainer(item);
   }
 
-  function renderStatsIntoRow(item, counts, stackInfo, ownCounts, chainRole = item.chainRole) {
+  function renderStatsIntoRow(item, counts, stackInfo, ownCounts) {
     const stats = ensureRowStatsContainer(item);
 
     let html = `
       <span><strong>${formatNumber(counts.changedFiles)}</strong> files</span>
       <span>•</span>
-      <span><strong>${formatNumber(counts.changedLines)}</strong> ${ownCounts ? 'cum' : 'lines'}</span>
+      <span><strong>${formatNumber(counts.changedLines)}</strong> ${ownCounts ? 'stack' : 'lines'}</span>
     `;
 
     if (ownCounts) {
@@ -1028,23 +1049,34 @@
     }
 
     if (stackInfo) {
+      // One color system for the stack badge, keyed to the chain role
+      // (Bryant, PR #1 feedback): a PR waiting on its parent reads red
+      // — var(--fgColor-danger), the token the changes-requested and
+      // conflicts badges already use — and the bottom PR of the
+      // listed stack reads green — var(--fgColor-success), the token
+      // the next-to-land and approved badges already use. The
+      // "after #N" text links to the parent PR (same repo by
+      // construction: stacks are built per repo). Main carries no
+      // chainRole, so the role is the parent link itself, and both
+      // roles are scoped to the listed rows: a PR with a listed
+      // parent is waiting; the bottom listed PR, with none, is next
+      // among the listed rows — a parent outside the listed rows may
+      // still need to land first.
+      const waiting = !!stackInfo.parentNumber;
+      const stateCls = waiting ? ' ghprcount-stack-waiting' : ' ghprcount-stack-next';
+      const parentRef = stackInfo.parentNumber
+        ? `<a href="/${item.pr.owner}/${item.pr.repo}/pull/${stackInfo.parentNumber}">#${stackInfo.parentNumber}</a>`
+        : null;
       const badge = stackInfo.parentNumber
-        ? `⛓ ${stackInfo.position}/${stackInfo.length} · after #${stackInfo.parentNumber}`
+        ? `⛓ ${stackInfo.position}/${stackInfo.length} · after ${parentRef}`
         : `⛓ ${stackInfo.position}/${stackInfo.length}`;
       const title = stackInfo.parentNumber
         ? `Stacked pull request: position ${stackInfo.position} of ${stackInfo.length} in its stack; lands after #${stackInfo.parentNumber}`
-        : `Bottom of a ${stackInfo.length}-pull-request stack`;
+        : `Bottom of the listed ${stackInfo.length}-pull-request stack; a parent outside the listed rows may still need to land first`;
 
       html += `
       <span>•</span>
-      <span class="ghprcount-stack-badge" title="${title}">${badge}</span>
-      `;
-    }
-
-    if (chainRole && chainRole.next) {
-      html += `
-      <span>•</span>
-      <span class="ghprcount-next-badge" title="Bottom of its stack among the rows listed here; a stack parent filtered out of this view would still have to land first">▶ bottom of listed stack</span>
+      <span class="ghprcount-stack-badge${stateCls}" title="${title}">${badge}</span>
       `;
     }
 
@@ -1068,16 +1100,6 @@
 
   async function renderPullListPage() {
     const items = findPullListItems();
-
-    // Rows are GitHub's and can be reused for a different PR across SPA
-    // navigation; clear any chain-role classes up front so a reused row
-    // never shows the previous PR's marker while this pass is loading.
-    // renderStackInfo sets them again for the rows that earn them.
-    for (const item of items) {
-      if (item.row && item.row.classList) {
-        item.row.classList.remove('ghprcount-row-next', 'ghprcount-row-waiting');
-      }
-    }
 
     if (!items.length) {
       warn('renderPullListPage: no PR rows found');
